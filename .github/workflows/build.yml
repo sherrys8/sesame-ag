@@ -183,6 +183,8 @@ jobs:
           fi
 
           IFS=':' read -r -a files <<< "${SIGNED_FILES}"
+          sent=0
+          failed=0
           for file in "${files[@]}"; do
             [[ -n "${file}" && -f "${file}" ]] || continue
             name="$(basename "${file}")"
@@ -193,11 +195,21 @@ jobs:
                 --data-urlencode "text=${name} 超过 Telegram 50MB 限制，已跳过发送" > /dev/null
               continue
             fi
-            curl -sS -X POST "${API}/sendDocument" \
+            # caption 用 --form-string：避免 curl 把开头的 '<' 当作“从文件读取”语法
+            if curl -sS -X POST "${API}/sendDocument" \
               -F "chat_id=${TELEGRAM_CHAT_ID}" \
               -F "document=@${file}" \
               -F "parse_mode=HTML" \
-              -F "caption=<code>${name}</code>" > /dev/null \
-              || echo "Failed to send ${name}"
+              --form-string "caption=<code>${name}</code>" > /dev/null; then
+              echo "已发送: ${name}"
+              sent=$((sent + 1))
+            else
+              echo "::warning::Telegram 发送失败: ${name}"
+              failed=$((failed + 1))
+            fi
           done
+          echo "Telegram 推送完成: 成功 ${sent}，失败 ${failed}"
+          if (( failed > 0 )); then
+            echo "有 ${failed} 个 APK 未能推送到 Telegram，请查看 Action 日志" >> "$GITHUB_STEP_SUMMARY"
+          fi
           exit 0
